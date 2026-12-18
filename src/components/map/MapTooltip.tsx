@@ -42,19 +42,27 @@ export default function MapTooltip({ circle, onShowMore, onReported }: Props) {
   }, [circle]);
 
   useEffect(() => {
-    setEdgeOffset({ x: 0, y: 0 });
     const el = tooltipRef.current;
-    if (!shown || !el) return;
+    if (!shown || !el) {
+      setEdgeOffset({ x: 0, y: 0 });
+      return;
+    }
     const rect = el.getBoundingClientRect();
+    const left = rect.left - edgeOffset.x;
+    const right = rect.right - edgeOffset.x;
+    const top = rect.top - edgeOffset.y;
+    const bottom = rect.bottom - edgeOffset.y;
     let x = 0;
     let y = 0;
-    if (rect.left < EDGE_MARGIN) x = EDGE_MARGIN - rect.left;
-    else if (rect.right > window.innerWidth - EDGE_MARGIN)
-      x = window.innerWidth - EDGE_MARGIN - rect.right;
-    if (rect.top < EDGE_MARGIN) y = EDGE_MARGIN - rect.top;
-    else if (rect.bottom > window.innerHeight - EDGE_MARGIN)
-      y = window.innerHeight - EDGE_MARGIN - rect.bottom;
-    if (x || y) setEdgeOffset({ x, y });
+    if (left < EDGE_MARGIN) x = EDGE_MARGIN - left;
+    else if (right > window.innerWidth - EDGE_MARGIN)
+      x = window.innerWidth - EDGE_MARGIN - right;
+    if (top < EDGE_MARGIN) y = EDGE_MARGIN - top;
+    else if (bottom > window.innerHeight - EDGE_MARGIN)
+      y = window.innerHeight - EDGE_MARGIN - bottom;
+    setEdgeOffset((prev) =>
+      prev.x === x && prev.y === y ? prev : { x, y },
+    );
   }, [shown, status]);
 
   if (!shown) return null;
@@ -90,7 +98,7 @@ export default function MapTooltip({ circle, onShowMore, onReported }: Props) {
             <div className="tooltip-spinner" />
           )}
           {isMedia && status === "error" && (
-            <p className="m-0">No se pudo cargar el archivo.</p>
+            <p>No se pudo cargar el archivo.</p>
           )}
           {shown.media_type === "image" && (
             <img
@@ -135,7 +143,7 @@ export default function MapTooltip({ circle, onShowMore, onReported }: Props) {
           </button>
 
           <div className="flex justify-end">
-            <MapReportButton circleId={shown.id} onReported={onReported} />
+            <MapReportButton key={shown.id} circleId={shown.id} onReported={onReported} />
           </div>
         </div>
       </div>

@@ -54,8 +54,10 @@ already cached when the CTA is clicked.
   falls back to the symlinked layout, so a `pnpm add` re-links everything and the next
   `pnpm build` fails. Verify with `pnpm config get node-linker` — it must print `hoisted`,
   not `undefined`.
-- Requires a `.env` (gitignored): copy `.env.example` and fill it in. `PUBLIC_SUPABASE_URL`
-  and `PUBLIC_SUPABASE_ANON_KEY` are required — the build fails without them.
+- Requires a `.env` (gitignored): copy `.env.example` and fill it in. All six vars in
+  `env.schema` are required — `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`,
+  `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `REPORT_NOTIFY_EMAIL` —
+  and the build fails without them.
 - Env vars are declared in `astro.config.mjs` under `env.schema` and imported from
   `astro:env/client` / `astro:env/server` — not `import.meta.env`.
 
@@ -86,34 +88,51 @@ images visually.
   bottom-centre of every dev page.
 - After a `playwright` version bump, run `pnpm exec playwright install chromium` — each
   release pins its own browser build and launch fails with `Executable doesn't exist at ...`.
-- Circle x/y is RANDOM on creation (`sidebar.ts`), so `/memorias` shots are not pixel-stable.
+- Circle x/y is RANDOM on creation (`pickPosition()` in `src/lib/pickPosition.ts`), so `/memorias` shots are not pixel-stable.
   Compare the empty map, or seed fixed rows first.
 
 ## Backend setup (Supabase)
 
-- Run `supabase-setup.sql` once in the Supabase SQL Editor. It creates the `memories` table,
-  enables RLS with fully-open read+insert policies (public toy — no auth), adds the table to
-  the `supabase_realtime` publication, and defines open storage policies.
-- Manually create a PUBLIC storage bucket named `media` (uploads land here).
+- Run `supabase-setup.sql` in the Supabase SQL Editor; it is idempotent. It creates the `memories`
+  table with column checks (x/y 0-100, `media_type`, hex color, text lengths, `media_url`), enables
+  RLS with open insert and read policies (public toy — no auth); anon/authenticated can only
+  insert the columns the form sends (never `id`, `hidden`, `created_at`) and reads exclude rows
+  with `hidden = true`. It adds the table to the `supabase_realtime` publication and creates the
+  public `media` bucket (50 MB limit, image/video/audio MIME types) with an insert-only storage
+  policy; there is no read policy on `storage.objects`, so the bucket cannot be listed. No manual
+  bucket step.
+- The `memories_media_url` check hardcodes the project URL
+  (`https://ngowavmhrqscqzvaqzwx.supabase.co/...`). Running the script on another project means
+  changing it first.
+- `reports` (`memory_id` FK with cascade, `ip`, `created_at`, PK `memory_id + ip`) has RLS on and
+  no policies, so only the service role (`dbAdmin`) touches it.
 - The public key is public by design; security relies entirely on the RLS policies.
 
 ## Deploy
 
 Netlify via `@astrojs/netlify`. `netlify.toml` sets `pnpm run build` + `publish = "dist"`;
-the adapter emits the SSR function. The three env vars must be set in the Netlify UI.
+the adapter emits the SSR function. All six env vars (see `.env.example`) must be set in the Netlify UI.
+`netlify.toml` also sets security headers on `/*`: `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, `Content-Security-Policy: frame-ancestors
+'none'` and `Permissions-Policy: microphone=(self), camera=()` (the recorder needs the mic).
 
 ## Architecture
 
 `output: "server"`, but every route is prerendered today. `src/pages/index.astro` is the hero
 landing page; the map lives at `src/pages/memorias.astro` (`/memorias`), which renders the
-island and nothing else. The island subscribes to realtime FIRST and only then runs the
-`select("*")`, so an INSERT landing mid-fetch is not lost; both paths dedupe by id.
+island and nothing else. The island runs the `select("*")` from the channel's `subscribe`
+callback, on every `SUBSCRIBED` (first join and each rejoin), so an INSERT landing before the
+channel is live is not lost; both paths dedupe by id. If realtime never connects
+(`CHANNEL_ERROR` / `TIMED_OUT`), the callback still fetches until one select succeeds.
+Uploads are stored as `<uuid>.<ext>`, never the visitor's file name: Storage rejects keys with
+accents or `#`/`?`.
 
 The island is React, in `src/components/map/`:
 
 1. `MapCanvas.tsx` — the only island, and the only `client:load` on the page. Owns the pan,
-   the culling, the circle list, the realtime subscription, and which circle the tooltip
-   shows. Pan is origin-capture (`origin` = `pos` at pointerdown), not delta accumulation;
+   the culling, and which circle the tooltip shows. The circle list, the `select("*")` and the
+   realtime subscription live in `useMemories` (`src/lib/useMemories.ts`); the map
+   decoration list is `src/lib/mapDecorations.ts`. Pan is origin-capture (`origin` = `pos` at pointerdown), not delta accumulation;
    `clamp()` keeps the image on screen; no zoom by design. It also re-clamps on `resize`,
    because `#map-image` is sized in `vw`.
 2. `MapChair.tsx` — one `.circle` **button** positioned by x/y percent. `memo`'d, since panning
@@ -124,8 +143,20 @@ The island is React, in `src/components/map/`:
    above it.
 4. `AddMemoryForm.tsx` — the sidebar drawer. On submit it uploads to the `media` bucket
    (image/video/audio) or takes text, picks x/y via `pickPosition()`, inserts the row, and hands
-   the new circle back to `MapCanvas`, which calls `centerOnCircle()`.
-5. `MapHint.tsx` — the one-line chip over the map. Shows until the visitor first pans; its copy
+   the new circle back to `MapCanvas`, which calls `centerOnCircle()`. Voice recording
+   (MediaRecorder, 120 s limit, preview blob) is `useAudioRecorder`
+   (`src/lib/useAudioRecorder.ts`).
+5. `MapDetail.tsx` — the `#detail-panel` drawer: title, author, text, image/video behind a
+   loading status, or a `VoicePlayer`, plus the report button. Opens as a `role="dialog"`,
+   focuses its close button, restores focus on close, closes on Escape.
+6. `MapReportButton.tsx` — report icon plus a `<dialog>` confirmation; POSTs `{ id }` to
+   `/api/report` and calls `onReported` so `MapCanvas` drops the circle. Used by `MapDetail`
+   and `MapTooltip`.
+7. `VoicePlayer.tsx` — waveform audio player (40 bars from Web Audio peaks). Used by
+   `MapDetail`, `MapTooltip` and the recorder preview in `AddMemoryForm`.
+8. `IntroPopup.tsx` — the welcome `<dialog>` with the popup artwork, driven by `open` / `onClose`
+   from `MapCanvas`.
+9. `MapHint.tsx` — the one-line chip over the map. Shows until the visitor first pans; its copy
    depends on whether the archive is empty.
 
 `MapCanvas` centers the initial view once — on the centroid of the loaded circles, or on the map
@@ -135,8 +166,9 @@ corner and first-time visitors saw nothing.
 **Rows are fetched on mount and on `visibilitychange`, not on a timer.** Realtime already covers
 the open tab; a poll on top of it re-`select`ed the whole table every 15s per tab forever. The
 refetch replaces the list rather than appending, so reported rows disappear — it only keeps local
-rows whose `created_at` is newer than the moment the query started, which is what protects an
-INSERT that lands mid-fetch.
+rows that arrived in this tab (realtime or own insert, timed by the client clock in `arrivedAt`)
+after the query started, which is what protects an INSERT that lands mid-fetch. It does not
+compare against the server `created_at`, because client clock skew would drop the row.
 
 **Modals are native `<dialog>` + `showModal()`** (`src/lib/useModalDialog.ts`), used by
 `IntroPopup` and the report popup. That is what gives them the focus trap, Escape, top-layer
@@ -165,10 +197,14 @@ circle's first ever mount and never replays when culling remounts it.
   let the code stand alone. Anything that genuinely needs prose belongs in this file. When
   touching a file that still has old comments, delete them. Only exception: functional
   directives the toolchain reads, like `// @ts-check` in `astro.config.mjs`.
+- **Small files.** New self-contained behavior (a button with its own state or fetch, a form, a
+  hook) goes in its own file next to the component that uses it; never grow an existing file
+  inline.
+- **No `m-0` on `<p>` or other text elements.** If a margin needs removing, use the parent's
+  `gap`/`space-y` or an explicit override. Existing `m-0` in the code is legacy, not a pattern.
 - **Absolute imports only.** `tsconfig.json` maps `@/*` to `./src/*`; every import inside
   `src/` goes through it — `@/components/SiteHeader.astro`, `@/assets/hero.webp`,
-  `@/lib/supabase.server`. Never `../` or `./` across directories. (Some `src/pages/*.astro`
-  still carry relative imports from before the alias landed; convert them as you touch them.)
+  `@/lib/supabase.server`. Never `../` or `./` across directories.
 - Circle positions are percentages (0–100) of the map image box, not pixels — so they stay
   correct across screen sizes and panning.
 - Coordinates assigned randomly on creation; there's no placement UI.
@@ -198,16 +234,19 @@ circle's first ever mount and never replays when culling remounts it.
   `group` + `group-hover:[animation-play-state:paused]`, y `prefers-reduced-motion` apaga la
   animación en `global.css`.
 - Las imágenes dentro de un carrusel llevan `loading="eager"`: quedan fuera del viewport
-  horizontal, así que en lazy no cargan nunca y `scripts/shot.mjs` se cuelga esperando
-  `img.complete`. Por lo mismo el script hace la captura con `animations: "disabled"` — si no,
-  Playwright espera a que termine una animación infinita.
+  horizontal, así que en lazy no cargan nunca. `scripts/shot.mjs` ya no se cuelga por eso: las
+  esperas de imágenes resuelven también con `error` y tienen tope (15 s el mapa, 10 s el resto).
+  El script hace la captura con `animations: "disabled"` — si no, Playwright espera a que
+  termine una animación infinita.
 - **Never re-disable zoom.** `#viewport` is `touch-action: pinch-zoom`, not `none`, and the
   viewport meta carries no `maximum-scale` / `user-scalable=no`. One finger pans the map, two
   fingers are the browser's. The old combination was a WCAG 1.4.4 failure.
-- `/api/report` hides a memory and emails a notice with no auth, so it is capped at 5 calls per
-  `clientAddress` per hour. The counter is an in-process `Map`: it resets on cold start and is
-  per-instance, which is enough to stop a script but not a distributed flood. Move it to a
-  Supabase table if that ever matters.
+- `/api/report` has no auth. It stores a salted sha256 of the IP (salt = `SUPABASE_SERVICE_ROLE_KEY`)
+  in `reports`, one row per `memory_id + ip`; a repeat from the same IP is a 200 no-op. A memory is
+  set `hidden` when 3 distinct IPs have reported it. The email goes out on the first report and
+  again when it is hidden. The rate limit is 5 rows per IP in the last hour, counted in the
+  table (429), so it survives cold starts and is shared across instances. Unknown id is 404, a
+  non-uuid id is 400, an already hidden memory is a 200 no-op.
 - The island keeps the DOM ids the vanilla version used — `#viewport`, `#map`, `#map-image`,
   `#circles-layer`, `#tooltip`, `#tooltip-content`, `#sidebar` — because `global.css` and
   `scripts/shot.mjs` both select on them. Renaming one silently breaks the styling or the
@@ -250,6 +289,34 @@ none }` (preflight would otherwise cap it and break the pan extent).
   hydration. If the image is
   already cached at hydration no `load` event fires, which is why the mount effect also checks
   `image.complete`.
+
+## Structure
+
+```text
+astro.config.mjs, netlify.toml, supabase-setup.sql, .env.example
+scripts/            map-derivatives.mjs, shot.mjs
+public/assets/      map-1600.webp, map-3000.webp, placeholder.svg
+public/icons/       sprite.svg
+src/pages/          index, memorias, quienes-somos, politicas-de-privacidad,
+                    terminos-y-condiciones, api/report.ts
+src/layouts/        Layout.astro
+src/components/     shared Astro/React pieces (SiteHeader, SiteFooter, Banner, Button,
+                    LegalPage, TapedCard, TapedPhoto, MaskedShape, PaperEdge, GridOverlay)
+  home/             Hero, RimaxIntro, Discovery, Memories, Closing
+  map/              the /memorias island (see Architecture)
+src/lib/            supabase.client/.server, types, useMemories, useAudioRecorder,
+                    useMediaStatus, useModalDialog, mapDecorations, pickPosition,
+                    chairColors, downscaleImage
+src/scripts/        reveal.ts
+src/styles/         global.css, entrance.css, map-detail.css, map-tooltip.css
+```
+
+### Where new code goes
+
+- Hooks and non-visual logic: `src/lib/`, one concern per file.
+- Map components: `src/components/map/`. Home sections: `src/components/home/`.
+- CSS that React creates or toggles: `src/styles/global.css` (or the `map-*.css` files it
+  already imports); Tailwind classes for everything static.
 
 ## Language note
 

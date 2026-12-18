@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 const BAR_COUNT = 40;
 const MIN_BAR_HEIGHT = 15;
@@ -15,7 +15,9 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-async function computePeaks(src: string): Promise<number[]> {
+async function computePeaks(
+  src: string,
+): Promise<{ peaks: number[]; duration: number }> {
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext })
@@ -38,11 +40,32 @@ async function computePeaks(src: string): Promise<number[]> {
       return max;
     });
     const peakMax = Math.max(...peaks, 0.0001);
-    return peaks.map((p) => p / peakMax);
+    return {
+      peaks: peaks.map((p) => p / peakMax),
+      duration: audioBuffer.duration,
+    };
   } finally {
     void ctx.close();
   }
 }
+
+const Bars = memo(function Bars({
+  peaks,
+  className,
+}: {
+  peaks: number[];
+  className: string;
+}) {
+  return peaks.map((p, i) => (
+    <span
+      key={i}
+      className={className}
+      style={{ height: `${MIN_BAR_HEIGHT + p * (100 - MIN_BAR_HEIGHT)}%` }}
+    />
+  ));
+});
+
+const EMPTY_PEAKS: number[] = Array(BAR_COUNT).fill(0.3);
 
 export default function VoicePlayer({ src }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -51,14 +74,18 @@ export default function VoicePlayer({ src }: Props) {
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [decodedDuration, setDecodedDuration] = useState(0);
   const [trackWidth, setTrackWidth] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setPeaks(null);
+    setDecodedDuration(0);
     computePeaks(src)
-      .then((p) => {
-        if (!cancelled) setPeaks(p);
+      .then((r) => {
+        if (cancelled) return;
+        setPeaks(r.peaks);
+        setDecodedDuration(r.duration);
       })
       .catch(() => {
         if (!cancelled) setPeaks(Array(BAR_COUNT).fill(0.5));
@@ -78,6 +105,9 @@ export default function VoicePlayer({ src }: Props) {
     return () => observer.disconnect();
   }, []);
 
+  const total =
+    Number.isFinite(duration) && duration > 0 ? duration : decodedDuration;
+
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio) return;
@@ -88,14 +118,14 @@ export default function VoicePlayer({ src }: Props) {
   function seek(clientX: number) {
     const audio = audioRef.current;
     const track = trackRef.current;
-    if (!audio || !track || !Number.isFinite(audio.duration)) return;
+    if (!audio || !track || !total) return;
     const rect = track.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    audio.currentTime = ratio * audio.duration;
+    audio.currentTime = ratio * total;
   }
 
-  const progress = duration ? currentTime / duration : 0;
-  const bars = peaks ?? Array(BAR_COUNT).fill(0.3);
+  const progress = total ? Math.min(1, currentTime / total) : 0;
+  const bars = peaks ?? EMPTY_PEAKS;
 
   return (
     <div className="flex w-full items-center gap-3">
@@ -134,10 +164,11 @@ export default function VoicePlayer({ src }: Props) {
         <input
           type="range"
           min={0}
-          max={duration || 0}
+          max={total}
           step={0.1}
           value={currentTime}
           aria-label="Posición del audio"
+          aria-valuetext={`${formatTime(currentTime)} de ${formatTime(total)}`}
           onChange={(e) => {
             const audio = audioRef.current;
             if (audio) audio.currentTime = Number(e.target.value);
@@ -145,13 +176,7 @@ export default function VoicePlayer({ src }: Props) {
           className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
         />
         <div aria-hidden="true" className="absolute inset-0 flex items-center gap-[2px]">
-          {bars.map((p, i) => (
-            <span
-              key={i}
-              className="flex-1 rounded-full bg-blue/25"
-              style={{ height: `${MIN_BAR_HEIGHT + p * (100 - MIN_BAR_HEIGHT)}%` }}
-            />
-          ))}
+          <Bars peaks={bars} className="flex-1 rounded-full bg-blue/25" />
         </div>
         <div
           aria-hidden="true"
@@ -162,13 +187,7 @@ export default function VoicePlayer({ src }: Props) {
             className="absolute inset-y-0 left-0 flex items-center gap-[2px]"
             style={{ width: trackWidth }}
           >
-            {bars.map((p, i) => (
-              <span
-                key={i}
-                className="flex-1 rounded-full bg-blue"
-                style={{ height: `${MIN_BAR_HEIGHT + p * (100 - MIN_BAR_HEIGHT)}%` }}
-              />
-            ))}
+            <Bars peaks={bars} className="flex-1 rounded-full bg-blue" />
           </div>
         </div>
       </div>

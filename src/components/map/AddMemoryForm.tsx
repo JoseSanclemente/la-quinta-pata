@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, JSX, RefObject } from "react";
 import Button from "@/components/Button";
 import chairUrl from "@/assets/chair/pink_chair.webp";
 import { CHAIR_COLORS } from "@/lib/chairColors";
 import { downscaleImage } from "@/lib/downscaleImage";
 import { insertChair, uploadMedia } from "@/lib/supabase.client";
+import { useAudioRecorder } from "@/lib/useAudioRecorder";
 import { pickPosition } from "@/lib/pickPosition";
 import VoicePlayer from "@/components/map/VoicePlayer";
 import type { Chair, MediaType } from "@/lib/types";
 
 const AVATAR_BG_ALPHA = "4d";
-const RECORDING_LIMIT_MS = 120_000;
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -20,9 +20,9 @@ function errorMessage(err: unknown): string {
 }
 
 const asideClass =
-  "rounded-t-2xl md:rounded-t-none md:rounded-l-2xl z-30 w-full max-h-[85vh] md:h-full md:max-h-none md:w-140 md:max-w-[90vw] overflow-y-auto bg-[#F8FAFF] bg-[repeating-linear-gradient(0deg,#E6EAFF_0_2px,transparent_2px_40px),repeating-linear-gradient(90deg,#E6EAFF_0_2px,transparent_2px_40px)] p-6 shadow-[0_-4px_20px_rgb(0_0_0/0.4)] md:shadow-[-4px_0_20px_rgb(0_0_0/0.4)]";
+  "rounded-t-2xl md:rounded-t-none md:rounded-l-2xl z-30 w-full max-h-[85vh] md:h-full md:max-h-none md:w-140 md:max-w-[90vw] overflow-y-auto bg-neutral bg-[repeating-linear-gradient(0deg,#E6EAFF_0_2px,transparent_2px_40px),repeating-linear-gradient(90deg,#E6EAFF_0_2px,transparent_2px_40px)] p-6 shadow-[0_-4px_20px_rgb(0_0_0/0.4)] md:shadow-[-4px_0_20px_rgb(0_0_0/0.4)]";
 const fieldClass =
-  "w-full rounded-xl border-none bg-[#E6EFFE] px-5 py-3 font-normal text-navy placeholder:text-navy/50";
+  "w-full rounded-xl border-none bg-[#E6EFFE] px-5 py-3 font-normal text-navy placeholder:text-navy/70";
 const labelClass = "mb-1.5 block text-sm font-bold text-navy";
 const MEDIA_OPTIONS: {
   type: Exclude<MediaType, "text">;
@@ -108,19 +108,29 @@ export default function AddMemoryForm({
   const [hasFile, setHasFile] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [recordedSeconds, setRecordedSeconds] = useState(0);
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const recordingTimeoutRef = useRef<number>(undefined);
-  const recordingIntervalRef = useRef<number>(undefined);
+  const sessionRef = useRef(0);
+  const onMicError = useCallback(
+    () =>
+      setStatus(
+        "No pudimos usar el micrófono. Revisá los permisos del navegador.",
+      ),
+    [],
+  );
+  const {
+    recording,
+    seconds: recordedSeconds,
+    blob: audioBlob,
+    url: audioUrl,
+    begin,
+    stop: stopRecording,
+    reset: resetRecording,
+  } = useAudioRecorder(onMicError);
 
   useEffect(() => {
+    sessionRef.current += 1;
     if (open) {
       previousFocusRef.current = document.activeElement as HTMLElement;
       firstFieldRef.current?.focus();
@@ -135,83 +145,30 @@ export default function AddMemoryForm({
   }, [open]);
 
   const filled =
+    title.trim() !== "" &&
     text.trim() !== "" &&
     (mediaType === "text" ||
       (mediaType === "audio" ? audioBlob !== null : hasFile));
 
-  function stopRecording() {
-    window.clearTimeout(recordingTimeoutRef.current);
-    window.clearInterval(recordingIntervalRef.current);
-    recorderRef.current?.stop();
-  }
-
-  async function startRecording() {
-    setAudioBlob(null);
-    setAudioUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setStatus("");
-
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const recorder = new MediaRecorder(stream);
-    chunksRef.current = [];
-
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunksRef.current.push(e.data);
-    };
-    recorder.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop());
-      const blob = new Blob(chunksRef.current, {
-        type: recorder.mimeType || "audio/webm",
-      });
-      setAudioBlob(blob);
-      setAudioUrl(URL.createObjectURL(blob));
-      setRecording(false);
-    };
-
-    recorderRef.current = recorder;
-    setRecordedSeconds(0);
-    recorder.start();
-    setRecording(true);
-
-    const startedAt = Date.now();
-    recordingIntervalRef.current = window.setInterval(() => {
-      setRecordedSeconds(Math.floor((Date.now() - startedAt) / 1000));
-    }, 250);
-    recordingTimeoutRef.current = window.setTimeout(
-      stopRecording,
-      RECORDING_LIMIT_MS,
-    );
-  }
-
   function beginRecording() {
-    startRecording().catch(() => {
-      setRecording(false);
-      setStatus(
-        "No pudimos usar el micrófono. Revisá los permisos del navegador.",
-      );
-    });
+    setStatus("");
+    begin();
   }
 
   function deselectAttachment() {
     setMediaType("text");
     setHasFile(false);
     if (fileRef.current) fileRef.current.value = "";
-    if (recording) stopRecording();
-    setAudioBlob(null);
-    setAudioUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setRecordedSeconds(0);
+    resetRecording();
   }
 
   async function submit() {
+    const session = sessionRef.current;
     setBusy(true);
     setStatus("Creando...");
 
     try {
+      if (!title.trim()) throw new Error("Escribe un título.");
       const text_content = text.trim();
       if (!text_content) throw new Error("Escribe algo de texto.");
 
@@ -241,11 +198,13 @@ export default function AddMemoryForm({
       });
 
       onCreated(circle);
-      setTitle("");
-      setAuthor("");
-      setText("");
-      deselectAttachment();
-      onClose();
+      if (session === sessionRef.current) {
+        setTitle("");
+        setAuthor("");
+        setText("");
+        deselectAttachment();
+        onClose();
+      }
     } catch (err) {
       console.error(err);
       setStatus("Error: " + errorMessage(err));
@@ -303,7 +262,7 @@ export default function AddMemoryForm({
             />
           </div>
 
-          <fieldset className="m-0 grid grid-cols-6 gap-2 rounded-xl border-none bg-[#E6EFFE] p-4">
+          <fieldset className="grid grid-cols-6 gap-2 rounded-xl border-none bg-[#E6EFFE] p-4">
             <legend className="sr-only">Color del círculo</legend>
             {CHAIR_COLORS.map((c) => (
               <label
@@ -331,6 +290,8 @@ export default function AddMemoryForm({
           </label>
           <input
             id="circle-title"
+            required
+            maxLength={120}
             ref={firstFieldRef}
             type="text"
             placeholder="Ej: La silla del abuelo"
@@ -343,10 +304,11 @@ export default function AddMemoryForm({
         <div>
           <label className={labelClass} htmlFor="circle-author">
             Nombre o seudónimo{" "}
-            <span className="text-navy/60 font-normal">(opcional)</span>
+            <span className="text-navy/75 font-normal">(opcional)</span>
           </label>
           <input
             id="circle-author"
+            maxLength={80}
             type="text"
             placeholder="Si lo dejás vacío, aparecés como anónimo"
             value={author}
@@ -362,6 +324,7 @@ export default function AddMemoryForm({
           <textarea
             id="circle-text"
             required
+            maxLength={5000}
             aria-describedby="circle-text-help"
             placeholder="Contá el cuento"
             value={text}
@@ -373,7 +336,7 @@ export default function AddMemoryForm({
         <fieldset className="border-none p-0">
           <legend className={labelClass}>
             Adjuntá algo{" "}
-            <span className="text-navy/60 font-normal">(opcional)</span>
+            <span className="text-navy/75 font-normal">(opcional)</span>
           </legend>
           <div className="flex gap-2.5">
             {MEDIA_OPTIONS.map((opt) => (
@@ -415,7 +378,7 @@ export default function AddMemoryForm({
             onClick={() => fileRef.current?.click()}
             className="border-line text-navy flex h-24 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed bg-transparent"
           >
-            <span className="text-navy/60 size-7 [&_svg]:size-full">
+            <span className="text-navy/75 size-7 [&_svg]:size-full">
               {MEDIA_OPTIONS.find((opt) => opt.type === mediaType)?.icon}
             </span>
             {hasFile ? (
@@ -423,7 +386,7 @@ export default function AddMemoryForm({
                 {fileRef.current?.files?.[0]?.name ?? "Archivo listo."}
               </span>
             ) : (
-              <span className="text-navy/60">
+              <span className="text-navy/75">
                 {mediaType === "video"
                   ? "Elige un video."
                   : "Elige una imagen."}
@@ -438,20 +401,20 @@ export default function AddMemoryForm({
             onClick={beginRecording}
             className="border-line text-navy flex h-24 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed bg-transparent"
           >
-            <span className="text-navy/60 size-7 [&_svg]:size-full">
+            <span className="text-navy/75 size-7 [&_svg]:size-full">
               {MEDIA_OPTIONS.find((opt) => opt.type === "audio")?.icon}
             </span>
-            <span className="text-navy/60">Grabar audio.</span>
+            <span className="text-navy/75">Grabar audio.</span>
           </button>
         )}
 
         {mediaType === "audio" && recording && (
           <button
             type="button"
-            onClick={stopRecording}
+            onClick={() => stopRecording()}
             className="border-blue bg-blue/10 text-navy flex h-24 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-solid"
           >
-            <span className="text-navy/60 size-7 [&_svg]:size-full">
+            <span className="text-navy/75 size-7 [&_svg]:size-full">
               {MEDIA_OPTIONS.find((opt) => opt.type === "audio")?.icon}
             </span>
             <span className="font-semibold">
@@ -466,7 +429,7 @@ export default function AddMemoryForm({
             <button
               type="button"
               onClick={beginRecording}
-              className="text-navy/60 cursor-pointer border-none bg-transparent text-sm underline"
+              className="text-navy/75 cursor-pointer border-none bg-transparent text-sm underline"
             >
               Grabar de nuevo
             </button>
@@ -477,8 +440,10 @@ export default function AddMemoryForm({
           {busy ? "Soltando..." : "Soltar en el mapa"}
         </Button>
         {!filled && !busy && (
-          <p className="text-navy/70 m-0 text-center text-sm">
-            {text.trim() === ""
+          <p className="text-navy/70 text-center text-sm">
+            {title.trim() === ""
+              ? "Escribí un título para poder soltarla."
+              : text.trim() === ""
               ? "Escribí tu relato para poder soltarla."
               : mediaType === "audio"
                 ? "Grabá el audio o quitá el adjunto."
@@ -486,7 +451,7 @@ export default function AddMemoryForm({
           </p>
         )}
         <p
-          className="text-navy m-0 min-h-4.5 text-center text-sm"
+          className="text-navy min-h-4.5 text-center text-sm"
           role="status"
         >
           {status}

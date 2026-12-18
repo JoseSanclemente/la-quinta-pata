@@ -22,3 +22,7 @@ node_modules/
 
 # map master (36 MB lossless) — derivatives via scripts/map-derivatives.mjs
 src/assets/map.webp
+
+# local tooling
+.claude/
+.githooks/

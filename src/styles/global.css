@@ -418,6 +418,18 @@ body.lock-scroll {
     box-shadow 0.15s,
     transform 0.15s;
 }
+.swatch {
+  position: relative;
+}
+.swatch::before {
+  content: "";
+  position: absolute;
+  inset: -9px;
+}
+.swatch:has(input:focus-visible) {
+  outline: 2px solid var(--color-navy);
+  outline-offset: 4px;
+}
 .swatch:hover {
   transform: scale(1.1);
 }

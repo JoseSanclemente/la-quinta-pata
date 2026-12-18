@@ -48,7 +48,13 @@ try {
       .evaluate(
         (img) =>
           img.complete ||
-          new Promise((r) => img.addEventListener("load", r, { once: true })),
+          Promise.race([
+            new Promise((r) => {
+              img.addEventListener("load", r, { once: true });
+              img.addEventListener("error", r, { once: true });
+            }),
+            new Promise((r) => setTimeout(r, 15_000)),
+          ]),
       )
       .catch(() => {});
   }
@@ -60,14 +66,17 @@ try {
       await new Promise((r) => setTimeout(r, 120));
     }
     window.scrollTo(0, 0);
-    await Promise.all(
-      [...document.images]
-        .filter((img) => !img.complete)
-        .map(
-          (img) =>
-            new Promise((r) => img.addEventListener("load", r, { once: true })),
-        ),
-    );
+    const settled = (img) =>
+      new Promise((r) => {
+        img.addEventListener("load", r, { once: true });
+        img.addEventListener("error", r, { once: true });
+      });
+    await Promise.race([
+      Promise.all(
+        [...document.images].filter((img) => !img.complete).map(settled),
+      ),
+      new Promise((r) => setTimeout(r, 10_000)),
+    ]);
   });
 
   await page.addStyleTag({

@@ -105,8 +105,9 @@ export default function MapDetail({
                 key={circle.id}
                 src={circle.media_url ?? ""}
                 controls
+                preload="metadata"
                 className={mediaClass}
-                onLoadedData={() => setStatus("ready")}
+                onLoadedMetadata={() => setStatus("ready")}
                 onError={() => setStatus("error")}
               />
             )}
@@ -134,6 +135,7 @@ export default function MapDetail({
 
           <div className="border-navy/10 mt-6 flex justify-center border-t pt-6">
             <MapReportButton
+              key={circle.id}
               circleId={circle.id}
               onReported={(id) => {
                 onReported(id);

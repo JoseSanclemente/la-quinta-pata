@@ -72,14 +72,14 @@ export default function MapReportButton({ circleId, onReported }: Props) {
             </svg>
             <h2
               id="report-popup-title"
-              className="m-0 text-xl font-bold text-white uppercase"
+              className="text-xl font-bold text-white uppercase"
             >
               Contenido sapeado
             </h2>
-            <p className="m-0 text-sm font-semibold text-white">
+            <p className="text-sm font-semibold text-white">
               Gracias por tu reporte
             </p>
-            <p className="m-0 text-sm text-white">
+            <p className="text-sm text-white">
               Hemos recibido tu solicitud y revisaremos el contenido para
               garantizar que este barrio siga siendo un espacio seguro y
               respetuoso para compartir historias.

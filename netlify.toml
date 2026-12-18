@@ -1,4 +1,11 @@
-# SSR via @astrojs/netlify — the adapter emits the server function itself.
 [build]
   command = "pnpm run build"
   publish = "dist"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Content-Security-Policy = "frame-ancestors 'none'"
+    Permissions-Policy = "microphone=(self), camera=()"

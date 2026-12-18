@@ -10,7 +10,8 @@ export const db = createClient(PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_ANON_KEY);
 const MEDIA_BUCKET = "media";
 
 export async function uploadMedia(file: File): Promise<string> {
-  const path = `${Date.now()}-${file.name}`;
+  const ext = file.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase();
+  const path = ext ? `${crypto.randomUUID()}.${ext}` : crypto.randomUUID();
   const { error } = await db.storage.from(MEDIA_BUCKET).upload(path, file);
   if (error) throw error;
   const { data } = db.storage.from(MEDIA_BUCKET).getPublicUrl(path);

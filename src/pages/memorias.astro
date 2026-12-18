@@ -6,5 +6,8 @@ export const prerender = true;
 ---
 
 <Layout lockScroll>
-  <MapCanvas client:load />
+  <main>
+    <h1 class="sr-only">Mapa de recuerdos</h1>
+    <MapCanvas client:load />
+  </main>
 </Layout>

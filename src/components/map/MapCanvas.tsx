@@ -1,54 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { db } from "@/lib/supabase.client";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemories } from "@/lib/useMemories";
 import AddMemoryForm from "@/components/map/AddMemoryForm";
 import IntroPopup from "@/components/map/IntroPopup";
 import MapChair from "@/components/map/MapChair";
 import MapDetail from "@/components/map/MapDetail";
 import MapHint from "@/components/map/MapHint";
 import MapTooltip from "@/components/map/MapTooltip";
+import { DECORATIONS } from "@/lib/mapDecorations";
 import chairUrl from "@/assets/chair/pink_chair.webp";
-import logoUrl from "@/assets/logo.webp";
-import palmTreeUrl from "@/assets/palm_tree.webp";
-import treeUrl from "@/assets/map_assets/10_arbol.webp";
-import tree2Url from "@/assets/map_assets/11_arbol_2.webp";
-import busUrl from "@/assets/map_assets/bus.webp";
-import busRightUrl from "@/assets/map_assets/bus_right.webp";
-import boxesUrl from "@/assets/boxes.webp";
-import chiguiroUrl from "@/assets/map_assets/chiguiro.webp";
-import cartUrl from "@/assets/map_assets/11_carrito.webp";
-import iceCartUrl from "@/assets/map_assets/17_carritohelados.webp";
-import frailejonUrl from "@/assets/map_assets/frailejones.webp";
-
-const DECORATIONS = [
-  { src: palmTreeUrl.src, x: 22, y: 64, w: "clamp(7rem, 6vw, 18rem)" },
-  { src: treeUrl.src, x: 71, y: 38, w: "clamp(7rem, 6vw, 18rem)" },
-  { src: palmTreeUrl.src, x: 20, y: 20, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: treeUrl.src, x: 70, y: 12, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: palmTreeUrl.src, x: 40, y: 85, w: "clamp(6rem, 5.5vw, 16rem)" },
-  { src: treeUrl.src, x: 15, y: 90, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: palmTreeUrl.src, x: 82, y: 70, w: "clamp(6rem, 5.5vw, 16rem)" },
-  { src: treeUrl.src, x: 55, y: 8, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: tree2Url.src, x: 65, y: 60, w: "clamp(6rem, 5.5vw, 16rem)" },
-  { src: tree2Url.src, x: 22, y: 45, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: tree2Url.src, x: 95, y: 90, w: "clamp(5.5rem, 5vw, 14rem)" },
-  { src: frailejonUrl.src, x: 1, y: 7.5, w: "clamp(5rem, 5vw, 15rem)" },
-  { src: frailejonUrl.src, x: 31.5, y: 2.8, w: "clamp(5rem, 5vw, 15rem)" },
-  { src: frailejonUrl.src, x: 72, y: 0.5, w: "clamp(5rem, 5vw, 15rem)" },
-  { src: frailejonUrl.src, x: 94, y: 11, w: "clamp(5rem, 5vw, 15rem)" },
-  { src: busRightUrl.src, x: 0, y: 20.5, w: "clamp(7rem, 12.5vw, 22rem)" },
-  { src: busUrl.src, x: 90, y: 76, w: "clamp(7rem, 12.5vw, 22rem)" },
-  { src: cartUrl.src, x: 84.5, y: 33.5, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: cartUrl.src, x: 21, y: 26, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: cartUrl.src, x: 1, y: 61.5, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: iceCartUrl.src, x: 68.5, y: 19.5, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: iceCartUrl.src, x: 84.5, y: 55.5, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: iceCartUrl.src, x: 12.5, y: 77.5, w: "clamp(3.75rem, 5vw, 13rem)" },
-  { src: boxesUrl.src, x: 36, y: 59, w: "clamp(2.75rem, 3.75vw, 10rem)" },
-  { src: boxesUrl.src, x: 90, y: 91.5, w: "clamp(2.75rem, 3.75vw, 10rem)" },
-  { src: chiguiroUrl.src, x: 87.5, y: 23, w: "clamp(1.75rem, 2.25vw, 6rem)" },
-  { src: chiguiroUrl.src, x: 8, y: 57, w: "clamp(1.75rem, 2.25vw, 6rem)" },
-] as const;
 import type { Chair } from "@/lib/types";
+import logoUrl from "@/assets/logo.webp";
+
+const Decorations = memo(function Decorations() {
+  return DECORATIONS.map((d, i) => (
+    <img
+      key={i}
+      src={d.src}
+      alt=""
+      data-decoration
+      draggable={false}
+      className="pointer-events-none absolute h-auto origin-top-left select-none xl:scale-180"
+      style={{ left: `${d.x}%`, top: `${d.y}%`, width: d.w }}
+    />
+  ));
+});
 
 const MAP_SRC = "/assets/map-3000.webp";
 const MAP_SRCSET = "/assets/map-1600.webp 1600w, /assets/map-3000.webp 3000w";
@@ -63,7 +38,7 @@ export default function MapCanvas() {
   const mapRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
 
-  const [circles, setCircles] = useState<Chair[]>([]);
+  const { circles, addCircle, removeCircle } = useMemories();
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const [tooltipCircle, setTooltipCircle] = useState<Chair | null>(null);
   const [detailCircle, setDetailCircle] = useState<Chair | null>(null);
@@ -233,53 +208,6 @@ export default function MapCanvas() {
   }, [applyTransform, clamp, scheduleVisible, updateVisible]);
 
   useEffect(() => {
-    const channel = db
-      .channel("chairs-changes")
-      .on<Chair>(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "memories" },
-        (payload) => {
-          setCircles((prev) =>
-            prev.some((c) => c.id === payload.new.id)
-              ? prev
-              : [...prev, payload.new],
-          );
-        },
-      )
-      .subscribe();
-
-    const fetchAll = () => {
-      const startedAt = Date.now();
-      db.from("memories")
-        .select("*")
-        .then(({ data, error }) => {
-          if (error) return;
-          const rows = (data ?? []) as Chair[];
-          const fetched = new Set(rows.map((c) => c.id));
-          setCircles((prev) => [
-            ...rows,
-            ...prev.filter(
-              (c) =>
-                !fetched.has(c.id) &&
-                new Date(c.created_at).getTime() >= startedAt,
-            ),
-          ]);
-        });
-    };
-
-    fetchAll();
-    const refetchWhenVisible = () => {
-      if (document.visibilityState === "visible") fetchAll();
-    };
-    document.addEventListener("visibilitychange", refetchWhenVisible);
-
-    return () => {
-      document.removeEventListener("visibilitychange", refetchWhenVisible);
-      db.removeChannel(channel);
-    };
-  }, []);
-
-  useEffect(() => {
     updateVisible();
   }, [circles, updateVisible]);
 
@@ -304,15 +232,37 @@ export default function MapCanvas() {
 
   const onCreated = useCallback(
     (chair: Chair) => {
-      setCircles((prev) =>
-        prev.some((c) => c.id === chair.id) ? prev : [...prev, chair],
-      );
+      addCircle(chair);
       centerOnCircle(chair);
     },
-    [centerOnCircle],
+    [addCircle, centerOnCircle],
   );
 
-  const byId = new Map(circles.map((c) => [c.id, c]));
+  const selectCircle = useCallback((c: Chair) => {
+    if (!pan.current.moved) setTooltipCircle(c);
+  }, []);
+
+  const byId = useMemo(
+    () => new Map(circles.map((c) => [c.id, c])),
+    [circles],
+  );
+
+  const showMore = useCallback((c: Chair) => {
+    setDetailCircle(c);
+    setDetailOpen(true);
+    setTooltipCircle(null);
+  }, []);
+
+  const onTooltipReported = useCallback(
+    (id: string) => {
+      removeCircle(id);
+      setTooltipCircle(null);
+    },
+    [removeCircle],
+  );
+
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  const closeDetail = useCallback(() => setDetailOpen(false), []);
   const blocked = detailOpen || introOpen || sidebarOpen;
 
   return (
@@ -354,17 +304,7 @@ export default function MapCanvas() {
               finishLoading();
             }}
           />
-          {DECORATIONS.map((d, i) => (
-            <img
-              key={i}
-              src={d.src}
-              alt=""
-              data-decoration
-              draggable={false}
-              className="pointer-events-none absolute h-auto origin-top-left select-none xl:scale-180"
-              style={{ left: `${d.x}%`, top: `${d.y}%`, width: d.w }}
-            />
-          ))}
+          <Decorations />
           <div id="circles-layer" className="absolute inset-0">
             {visibleIds.map((id) => {
               const circle = byId.get(id);
@@ -373,22 +313,15 @@ export default function MapCanvas() {
                   key={id}
                   circle={circle}
                   dropped={dropped.current}
-                  onSelect={(c) => setTooltipCircle(c)}
+                  onSelect={selectCircle}
                 />
               ) : null;
             })}
           </div>
           <MapTooltip
             circle={tooltipCircle}
-            onShowMore={(c) => {
-              setDetailCircle(c);
-              setDetailOpen(true);
-              setTooltipCircle(null);
-            }}
-            onReported={(id) => {
-              setCircles((prev) => prev.filter((c) => c.id !== id));
-              setTooltipCircle(null);
-            }}
+            onShowMore={showMore}
+            onReported={onTooltipReported}
           />
         </div>
       </div>
@@ -453,7 +386,7 @@ export default function MapCanvas() {
 
       <AddMemoryForm
         open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
+        onClose={closeSidebar}
         onCreated={onCreated}
         existingChairsRef={circlesRef}
       />
@@ -461,10 +394,8 @@ export default function MapCanvas() {
       <MapDetail
         circle={detailCircle}
         open={detailOpen}
-        onClose={() => setDetailOpen(false)}
-        onReported={(id) =>
-          setCircles((prev) => prev.filter((c) => c.id !== id))
-        }
+        onClose={closeDetail}
+        onReported={removeCircle}
       />
 
       <IntroPopup open={introOpen} onClose={closeIntro} />
