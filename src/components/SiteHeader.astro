@@ -73,5 +73,10 @@ const hasHero = path === "/";
       ([entry]) => header.classList.toggle("past-hero", !entry.isIntersecting),
       { threshold: 0.5 },
     ).observe(hero);
+  } else if (header) {
+    const onScroll = () =>
+      header.classList.toggle("scrolled", window.scrollY > 0);
+    addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
   }
 </script>
